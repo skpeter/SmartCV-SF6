@@ -43,7 +43,7 @@ def detect_character_select_screen(payload:dict, img, scale_x:float, scale_y:flo
 
     deviation = 0.15
     if config.getboolean('settings', 'debug_mode', fallback=False):
-        print("Character select screen pixels - player 1:", pixel, "player 2:", pixel2)
+        core.print_with_time("Character select screen pixels - player 1:", pixel, "player 2:", pixel2, debug_only=True)
     
     if (core.is_within_deviation(pixel, target_color, deviation)
     and core.is_within_deviation(pixel2, target_color2, deviation)):
@@ -105,7 +105,7 @@ def detect_versus_screen(payload:dict, img, scale_x:float, scale_y:float):
     pixel2 = img.getpixel((int(1834 * scale_x), int(859 * scale_y)))
     deviation = 0.125
     if config.getboolean('settings', 'debug_mode', fallback=False):
-        print("Versus screen pixels:", pixel, pixel2)
+        core.print_with_time("Versus screen pixels:", pixel, pixel2, debug_only=True)
     conditions = [
         core.is_within_deviation(pixel, target_color, deviation),
         core.is_within_deviation(pixel2, target_color, deviation),
@@ -175,12 +175,12 @@ def detect_scoreboard(payload:dict, img, scale_x:float, scale_y:float):
         core.print_with_time("Game template matching results:", (score1_img, match1), (score2_img, match2), end=' ')
         
     if match1 > 0.5 and match2 > 0.5:
-        print("Detected score")
+        core.print_with_time("Detected score", with_time=False)
         payload['players'][0]['games'] = re.sub(r'[^012]', '', score1_img)
         payload['players'][1]['games'] = re.sub(r'[^012]', '', score2_img)
     else:
         if config.getboolean('settings', 'debug_mode', fallback=False) == True:
-            print("No match")
+            core.print_with_time("No match", with_time=False)
     return
 
 ko_passes = [0, 0]
@@ -208,14 +208,14 @@ def detect_ko(payload:dict, img, scale_x:float, scale_y:float):
     ]
     if not any(conditions):
         if config.getboolean('settings', 'debug_mode', fallback=False):
-            print("KO detection skipped - HUD is obstructed")
+            core.print_with_time("KO detection skipped - HUD is obstructed", debug_only=True)
         return
     # pixel = img.getpixel((int(870 * scale_x), int(96 * scale_y)))
     pixel2 = img.getpixel((int(847 * scale_x), int(63 * scale_y)))
     # pixel3 = img.getpixel((int(1049 * scale_x), int(96 * scale_y)))
     pixel4 = img.getpixel((int(1074 * scale_x), int(63 * scale_y)))
     if config.getboolean('settings', 'debug_mode', fallback=False):
-        print("KO detection pixels:", sum(pixel2), sum(pixel4))
+        core.print_with_time("KO detection pixels:", sum(pixel2), sum(pixel4), debug_only=True)
     dark_bar1 = True if sum(pixel2) < 450 else False
     dark_bar2 = True if sum(pixel4) < 450 else False
     if dark_bar1 ^ dark_bar2:
@@ -225,7 +225,7 @@ def detect_ko(payload:dict, img, scale_x:float, scale_y:float):
             core.print_with_time("K.O.", end=" ")
             winner = 0 if ko_passes[0] > 1 else 1
             payload['players'][winner]['rounds'] += 1
-            print(f"by {payload['players'][winner]['character']}")
+            core.print_with_time(f"by {payload['players'][winner]['character']}", with_time=False)
             if payload['players'][0]['rounds'] == 2 or payload['players'][1]['rounds'] == 2:
                 core.print_with_time(f"{payload['players'][winner]['character']} wins!")
                 payload['state'] = "game_end"
