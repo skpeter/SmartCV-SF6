@@ -7,8 +7,8 @@ import core.core as core
 from core.matching import findBestMatch
 import re
 client_name = "smartcv-sf6"
-config = configparser.ConfigParser()
-config.read('config.ini')
+config = configparser.ConfigParser(interpolation=None)
+config.read('config.ini', encoding='utf-8')
 previous_states = [None] # list of previous states to be used for state change detection
 char_ocr_attempts = 0
 CHAR_OCR_MAX_TRIES = 5
