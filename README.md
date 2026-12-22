@@ -27,7 +27,11 @@ It's a project that uses pixel detection to recognize certain situations in the 
 ### Step 1.1: Game Setup
 If you are running the game on the same device you are running SmartCV, you pretty much do not need to do anything else. Just open the game alongside SmartCV and it should detect the game's window by itself.
 ### Step 2.2: OBS Setup 
-SmartCV reads game data directly from the OBS video source you put it on through OBS Websockets. **Make sure you have OBS Websocket enabled and configured before continuing**. Open your `config.ini` file, find a setting called `source_title`, insert the name of your OBS source, and that's it! Make sure the other OBS settings are correct so SmartCV can connect with OBS. `width` and `height` are the resolution of the image OBS sends. If you want to save up on some CPU usage, you can lower this resolution (as long as it's 16:9 aspect ration), however some things may not behave like normal if you do.
+The first time you run SmartCV, it asks whether to capture the game from OBS or from a game window. If you pick OBS, it also asks for the name of your OBS source. Your answers are saved to `config.ini`.
+
+**Make sure OBS Websocket is enabled** (in OBS, under Tools > WebSocket Server Settings). If it has a password, or doesn't use the default port, set `password` and `port` under `[obs]` in `config.ini`.
+
+Optional: `width` and `height` in `config.ini` are the resolution of the image OBS sends. You can lower them to save some CPU usage (keep a 16:9 aspect ratio), but some things may not behave like normal if you do.
 
 ## Step 3: Usage
 - To run the GPU/source version, open a launch script: `smartcv.bat` (Windows), `smartcv.sh` (Linux), `smartcv.command` (macOS). Git clone: same files live under `core/`. CPU/release: `smartcv.exe`.
