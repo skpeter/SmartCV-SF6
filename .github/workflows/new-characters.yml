@@ -23,21 +23,6 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  merge:
-    name: Merge pull requests that are due
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Merge
-        run: python .github/scripts/new_content_pr.py
-
   find:
     name: Look for new characters
     runs-on: ubuntu-latest
@@ -54,36 +39,23 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Read earlier pull requests
-        id: earlier
-        run: |
-          gh pr list --state all --limit 1000 --json headRefName,isCrossRepository,state \
-            --jq '.[] | select(.headRefName | startswith("new-character/"))
-              | select(.isCrossRepository | not) | "\(.state) \(.headRefName)"' > earlier.txt
-          cat earlier.txt
-          echo "open=$(grep -c '^OPEN ' earlier.txt)" >> "$GITHUB_OUTPUT"
-          echo "branches=$(cut -d' ' -f2 earlier.txt | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-
-      # One at a time: two would both edit the end of the list and conflict.
       - name: Check the news
-        id: news
-        if: steps.earlier.outputs.open == '0'
-        env:
-          PROPOSED: ${{ steps.earlier.outputs.branches }}
-        run: python .github/scripts/find_new_characters.py --write "$RUNNER_TEMP/body.md" --proposed "$PROPOSED"
+        run: python .github/scripts/find_new_characters.py --propose
 
-      - name: Open a pull request
-        if: steps.news.outputs.branch
-        env:
-          BRANCH: ${{ steps.news.outputs.branch }}
-          TITLE: ${{ steps.news.outputs.title }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
-          git commit -m "$TITLE" sf6.py
-          # Forced in case an earlier run pushed the branch but couldn't open the pull request.
-          git push --force origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
-          # Pushes made with this token don't start workflows, so start the tests here.
-          gh workflow run tests.yml --ref "$BRANCH"
+  merge:
+    # After looking for news, so that nothing is added to a pull request while it is being merged.
+    needs: find
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Merge the pull request if it is due
+        run: python .github/scripts/new_content_pr.py

@@ -1,13 +1,11 @@
 """Add characters announced as released in Steam's official news to sf6.py.
 
-Prints what it found. With --write it also edits sf6.py and writes the pull
-request text; in GitHub Actions it sets the `branch` and `title` outputs.
+Prints what it found. With --propose it also adds them in a pull request.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import time
 import urllib.request
@@ -17,7 +15,6 @@ import new_content_pr
 
 ROOT = Path(__file__).resolve().parents[2]
 CHARACTERS_FILE = ROOT / "sf6.py"
-BRANCH_PREFIX = "new-character/"
 FEED = "steam_community_announcements"  # Capcom's own posts, not press coverage
 APP_ID = 1364780
 NEWS_URL = (
@@ -107,42 +104,28 @@ def fetch_posts():
     return posts
 
 
-def pull_request_body(found):
-    return new_content_pr.describe(
-        [name for name, _ in found],
-        [new_content_pr.item(name, "character", APP_ID, post) for name, post in found])
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", metavar="BODY_FILE", type=Path,
-                        help="edit sf6.py and write the pull request text here")
-    parser.add_argument("--proposed", default="",
-                        help="branches of earlier pull requests, separated by whitespace")
+    parser.add_argument("--propose", action="store_true", help="add them to sf6.py in a pull request")
     args = parser.parse_args()
 
     source = CHARACTERS_FILE.read_bytes().decode("utf-8")
-    known = {key(name) for name in read_characters(source)}
-    for branch in args.proposed.split():
-        known.update(branch.removeprefix(BRANCH_PREFIX).split("_"))
+    known = read_characters(source)
+    if args.propose:
+        open_pr, proposed = new_content_pr.start()
+        source = CHARACTERS_FILE.read_bytes().decode("utf-8")
+        known += proposed + read_characters(source)
+    known = {key(name) for name in known}
 
     releases = find_releases(fetch_posts())
     print(f"{len(releases)} release posts: {', '.join(name for name, _ in releases.values())}")
     found = [release for slug, release in releases.items() if slug not in known]
-    if not found:
-        print("No new characters")
-        return
     names = [name for name, _ in found]
-    print(f"New: {', '.join(names)}")
-    if not args.write:
-        return
-
-    CHARACTERS_FILE.write_bytes(add_characters(source, names).encode("utf-8"))
-    args.write.write_text(pull_request_body(found), encoding="utf-8")
-    if "GITHUB_OUTPUT" in os.environ:
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"branch={BRANCH_PREFIX}{'_'.join(key(name) for name in names)}\n")
-            output.write(f"title=Add {' and '.join(names)}\n")
+    print(f"New: {', '.join(names) or 'none'}")
+    if args.propose and names:
+        CHARACTERS_FILE.write_bytes(add_characters(source, names).encode("utf-8"))
+        items = [new_content_pr.item(name, "character", APP_ID, post) for name, post in found]
+        new_content_pr.propose(CHARACTERS_FILE, names, items, open_pr)
 
 
 if __name__ == "__main__":

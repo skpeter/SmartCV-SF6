@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -65,6 +67,54 @@ class NewContentPrTests(unittest.TestCase):
         ):
             with self.subTest(reason):
                 self.assertIs(pr_tools.merge_decision(pr, NOW)[0], merges)
+
+    def _propose(self, name, prs):
+        """Add `name` to roster.txt as a finder script would, and return the gh calls made."""
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return json.dumps(prs) if args[:2] == ("pr", "list") else ""
+
+        with patch.object(pr_tools, "gh", gh):
+            open_pr, proposed = pr_tools.start()
+            roster = pr_tools.REPO / "roster.txt"
+            roster.write_text(roster.read_text() + name + "\n")
+            pr_tools.propose(roster, [name], [item(name)], open_pr)
+        return proposed, [c for c in calls if c[:2] != ("pr", "list")]
+
+    def test_new_names_are_added_to_the_open_pull_request(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            origin, clone = Path(folder, "origin.git"), Path(folder, "clone")
+
+            def git(*args, cwd=clone):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                      cwd=cwd, check=True, capture_output=True, encoding="utf-8").stdout
+
+            git("init", "-q", "--bare", "-b", "main", str(origin), cwd=folder)
+            git("clone", "-q", str(origin), str(clone), cwd=folder)
+            git("switch", "-q", "-C", "main")
+            (clone / "roster.txt").write_text("Old\n")
+            git("add", ".")
+            git("commit", "-q", "-m", "Start")
+            git("push", "-q", "origin", "main")
+
+            with patch.object(pr_tools, "REPO", clone):
+                _, (create, tests) = self._propose("A B", [])
+                self.assertEqual(create[:2], ("pr", "create"))
+                self.assertEqual(tests, ("workflow", "run", "tests.yml", "--ref", "new-content/a-b"))
+                pr = {"number": 7, "title": "Add A B", "body": create[-1], "state": "OPEN",
+                      "headRefName": "new-content/a-b", "isCrossRepository": False,
+                      "author": {"login": "app/github-actions"}}
+
+                git("switch", "-q", "main")
+                proposed, (edit, tests) = self._propose("C", [pr])
+                self.assertEqual(proposed, ["A B"])
+                self.assertEqual(edit[:5], ("pr", "edit", "7", "--title", "Add A B, C"))
+                self.assertEqual(pr_tools.proposed_names(edit[-1]), ["A B", "C"])
+                self.assertEqual(tests[-1], "new-content/a-b")
+            self.assertEqual(git("show", "new-content/a-b:roster.txt", cwd=origin).split(), ["Old", "A", "B", "C"])
+            self.assertEqual(git("show", "main:roster.txt", cwd=origin).split(), ["Old"])
 
     def _merge(self, conclusion="success", **listed):
         listed = {"number": 7, "body": pr_tools.describe(["A"], [item("A")]), "isCrossRepository": False,

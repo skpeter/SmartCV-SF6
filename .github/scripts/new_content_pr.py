@@ -1,4 +1,4 @@
-"""Describe and merge the pull requests that add new game content found in Steam news.
+"""Open, extend and merge the pull requests that add new game content found in Steam news.
 
     python .github/scripts/new_content_pr.py    merge the open ones that are due
 
@@ -15,7 +15,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from string import Template
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "new-content-pr.md"
+REPO = Path(__file__).resolve().parents[2]
+# Read now, because start() may switch to a branch with an older copy of this file.
+TEMPLATE = Template((REPO / ".github" / "new-content-pr.md").read_text(encoding="utf-8"))
+AUTHOR = ("-c", "user.name=github-actions[bot]",
+          "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com")
 MARKER = re.compile(r"<!-- new-content: (\[.*?\]) -->")
 ITEM = re.compile(r"^- \*\*.+\*\* \(.+\): \[.+\]\(.+\) \([\d-]+\)$", re.MULTILINE)
 MERGE_AFTER = timedelta(days=2)
@@ -35,21 +39,65 @@ def proposed_names(text):
 
 def describe(names, items, previous=""):
     """The description. Pass the current one as `previous` to add to a pull request that is already open."""
-    return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
+    return TEMPLATE.substitute(
         items="\n".join(ITEM.findall(previous.replace("\r\n", "\n")) + items),
         names=json.dumps(proposed_names(previous) + names, ensure_ascii=False))
 
 
+def run(*args):
+    return subprocess.run(args, cwd=REPO, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+
+
+def git(*args):
+    return run("git", *args)
+
+
 def gh(*args):
-    return subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+    return run("gh", *args)
 
 
 def list_prs(state):
     """This automation's own pull requests. A fork or another author could copy the description."""
     prs = json.loads(gh("pr", "list", "--state", state, "--base", "main", "--limit", "1000",
-                        "--json", "number,body,author,isCrossRepository"))
+                        "--json", "number,title,body,state,headRefName,author,isCrossRepository"))
     return [pr for pr in prs if MARKER.search(pr["body"])
             and pr["author"]["login"] == "app/github-actions" and not pr["isCrossRepository"]]
+
+
+def start():
+    """(open pull request or None, every name proposed so far)
+
+    If one is open, this switches to its branch so that new names are added to it.
+    """
+    prs = list_prs("all")
+    open_pr = next((pr for pr in prs if pr["state"] == "OPEN"), None)
+    if open_pr:
+        print(f"Pull request {open_pr['number']} is open, anything new is added to it", flush=True)
+        git("fetch", "--depth=1", "origin", open_pr["headRefName"])
+        git("switch", "-C", open_pr["headRefName"], "FETCH_HEAD")
+    return open_pr, [name for pr in prs for name in proposed_names(pr["body"])]
+
+
+def propose(path, names, items, open_pr):
+    """Commit the edited file at `path`, then open a pull request or add to the open one."""
+    title = f"Add {', '.join(names)}"
+    if open_pr:
+        branch = open_pr["headRefName"]
+    else:
+        branch = "new-content/" + "-".join(re.findall(r"[a-z0-9]+", ", ".join(names).lower()))[:60]
+        git("switch", "-c", branch)
+    git(*AUTHOR, "commit", "-m", title, "--", str(path))
+    if open_pr:
+        git("push", "origin", branch)
+        gh("pr", "edit", str(open_pr["number"]), "--title", f"{open_pr['title']}, {', '.join(names)}",
+           "--body", describe(names, items, open_pr["body"]))
+    else:
+        # Forced in case an earlier run pushed the branch but couldn't open the pull request.
+        git("push", "--force", "origin", branch)
+        print(gh("pr", "create", "--base", "main", "--head", branch, "--title", title,
+                 "--body", describe(names, items)))
+    # Pushes made with GITHUB_TOKEN don't start other workflows, so start the tests here.
+    gh("workflow", "run", "tests.yml", "--ref", branch)
 
 
 def parse_time(text):
