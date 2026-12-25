@@ -29,5 +29,7 @@ characters = [
   "Alex",
   "C.Viper",
   "Sagat",
-  "Ingrid"
+  "Ingrid",
+  "Yasmine",
+  "Arjun"
 ]
