@@ -24,32 +24,19 @@ env:
 
 jobs:
   merge:
-    name: Merge pull requests left for 2 days
+    name: Merge pull requests that are due
     runs-on: ubuntu-latest
     steps:
-      - name: Merge
-        run: |
-          # Only this workflow's own pull requests: a fork can use the same branch name.
-          gh pr list --state open --limit 1000 \
-            --json number,author,createdAt,headRefName,headRefOid,isCrossRepository,isDraft,latestReviews \
-            --jq '.[]
-              | select(.headRefName | startswith("new-character/"))
-              | select(.author.login == "app/github-actions" and (.isCrossRepository | not))
-              | select(.isDraft | not)
-              | select(any(.latestReviews[]; .state == "CHANGES_REQUESTED") | not)
-              | select(now - (.createdAt | fromdateiso8601) > 2 * 24 * 60 * 60)
-              | "\(.number) \(.headRefOid)"' > due.txt
+      - uses: actions/checkout@v4
+        with:
+          ref: main
 
-          while read -r number sha; do
-            passed=$(gh run list --workflow tests.yml --commit "$sha" --status success --json databaseId --jq length)
-            if [ "$passed" -eq 0 ]; then
-              echo "::error::Pull request $number is due to merge, but its tests have not passed"
-              exit 1
-            fi
-            gh pr merge "$number" --merge --match-head-commit "$sha" --delete-branch
-            # Pushes made with this token don't start workflows, so start the release here.
-            gh workflow run python-app.yml --ref main
-          done < due.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Merge
+        run: python .github/scripts/new_content_pr.py
 
   find:
     name: Look for new characters

@@ -6,7 +6,6 @@ request text; in GitHub Actions it sets the `branch` and `title` outputs.
 from __future__ import annotations
 
 import argparse
-import datetime
 import json
 import os
 import re
@@ -14,13 +13,16 @@ import time
 import urllib.request
 from pathlib import Path
 
+import new_content_pr
+
 ROOT = Path(__file__).resolve().parents[2]
 CHARACTERS_FILE = ROOT / "sf6.py"
 BRANCH_PREFIX = "new-character/"
 FEED = "steam_community_announcements"  # Capcom's own posts, not press coverage
+APP_ID = 1364780
 NEWS_URL = (
     "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
-    f"?appid=1364780&count=500&maxlength=0&feeds={FEED}"
+    f"?appid={APP_ID}&count=500&maxlength=0&feeds={FEED}"
 )
 
 # Names end up in source code that can merge without review, so only letters
@@ -106,21 +108,9 @@ def fetch_posts():
 
 
 def pull_request_body(found):
-    lines = ["Steam's official news announced these releases:", ""]
-    for name, post in found:
-        date = datetime.datetime.fromtimestamp(post["date"], datetime.timezone.utc).date()
-        lines.append(f"- **{name}**: [{post['title']}]({post['url']}) ({date})")
-    lines += [
-        "",
-        "Check that each name is spelled the way the versus screen shows it.",
-        "",
-        "**This merges by itself at the first daily check after it has been open for 2 days**, "
-        "if the tests pass. That publishes a new release.",
-        "- To hold it, convert it to a draft or request changes.",
-        "- To reject it, close it. These characters won't be proposed again.",
-        "- To correct a name, push to this branch.",
-    ]
-    return "\n".join(lines) + "\n"
+    return new_content_pr.describe(
+        [name for name, _ in found],
+        [new_content_pr.item(name, "character", APP_ID, post) for name, post in found])
 
 
 def main():

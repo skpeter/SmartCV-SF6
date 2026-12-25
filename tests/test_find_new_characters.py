@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location(
-    "find_new_characters", ROOT / ".github" / "scripts" / "find_new_characters.py")
-finder = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(finder)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github" / "scripts"))
+import find_new_characters as finder  # noqa: E402
 
 # Titles and opening words of real posts.
 RELEASES = [
