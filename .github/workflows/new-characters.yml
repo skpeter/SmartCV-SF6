@@ -1,0 +1,102 @@
+name: New characters
+
+# Watches Capcom's posts on Steam (https://store.steampowered.com/news/app/1364780)
+# and opens a pull request when a character missing from sf6.py is released.
+# GitHub can't subscribe to a feed, so this checks it daily. Every release post so
+# far went up between 07:00 and 09:00 UTC.
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  merge:
+    name: Merge pull requests left for 2 days
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge
+        run: |
+          # Only this workflow's own pull requests: a fork can use the same branch name.
+          gh pr list --state open --limit 1000 \
+            --json number,author,createdAt,headRefName,headRefOid,isCrossRepository,isDraft,latestReviews \
+            --jq '.[]
+              | select(.headRefName | startswith("new-character/"))
+              | select(.author.login == "app/github-actions" and (.isCrossRepository | not))
+              | select(.isDraft | not)
+              | select(any(.latestReviews[]; .state == "CHANGES_REQUESTED") | not)
+              | select(now - (.createdAt | fromdateiso8601) > 2 * 24 * 60 * 60)
+              | "\(.number) \(.headRefOid)"' > due.txt
+
+          while read -r number sha; do
+            passed=$(gh run list --workflow tests.yml --commit "$sha" --status success --json databaseId --jq length)
+            if [ "$passed" -eq 0 ]; then
+              echo "::error::Pull request $number is due to merge, but its tests have not passed"
+              exit 1
+            fi
+            gh pr merge "$number" --merge --match-head-commit "$sha" --delete-branch
+            # Pushes made with this token don't start workflows, so start the release here.
+            gh workflow run python-app.yml --ref main
+          done < due.txt
+
+  find:
+    name: Look for new characters
+    runs-on: ubuntu-latest
+    steps:
+      # GitHub turns schedules off after 60 days without commits. This resets that.
+      - name: Keep the schedule on
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/new-characters.yml/enable"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Read earlier pull requests
+        id: earlier
+        run: |
+          gh pr list --state all --limit 1000 --json headRefName,isCrossRepository,state \
+            --jq '.[] | select(.headRefName | startswith("new-character/"))
+              | select(.isCrossRepository | not) | "\(.state) \(.headRefName)"' > earlier.txt
+          cat earlier.txt
+          echo "open=$(grep -c '^OPEN ' earlier.txt)" >> "$GITHUB_OUTPUT"
+          echo "branches=$(cut -d' ' -f2 earlier.txt | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+
+      # One at a time: two would both edit the end of the list and conflict.
+      - name: Check the news
+        id: news
+        if: steps.earlier.outputs.open == '0'
+        env:
+          PROPOSED: ${{ steps.earlier.outputs.branches }}
+        run: python .github/scripts/find_new_characters.py --write "$RUNNER_TEMP/body.md" --proposed "$PROPOSED"
+
+      - name: Open a pull request
+        if: steps.news.outputs.branch
+        env:
+          BRANCH: ${{ steps.news.outputs.branch }}
+          TITLE: ${{ steps.news.outputs.title }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -m "$TITLE" sf6.py
+          # Forced in case an earlier run pushed the branch but couldn't open the pull request.
+          git push --force origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          # Pushes made with this token don't start workflows, so start the tests here.
+          gh workflow run tests.yml --ref "$BRANCH"
